@@ -1,9 +1,15 @@
 /**
  * @orbpro/plugin-sensor-shaders
- * OrbPro Sensor Shaders Plugin
+ * OrbPro Sensor Volume Shader Plugin
  *
- * Accepts pre-decrypted module bytes delivered via the SDN plugin-delivery system
- * (ecies-x25519-hkdf-sha256-aes-256-gcm), or loads the raw module from dist/ directly.
+ * Shader source: shaders/SensorVolumeVS.glsl + shaders/SensorVolumeFS.glsl
+ * Delivered via SDN ecies-x25519-hkdf-sha256-aes-256-gcm artifact envelope,
+ * or loads raw Emscripten module from dist/ for local development.
+ *
+ * The plugin wraps sensor volume GLSL shaders in an Emscripten module and
+ * exposes them to the OrbPro engine via plugin_stream_invoke with methods:
+ *   load_shader_bundle  — accepts a JSON shader bundle (name → GLSL source)
+ *   get_shader_bundle   — returns the active bundle as JSON
  */
 
 import { fileURLToPath } from "node:url";
@@ -12,11 +18,6 @@ import path from "node:path";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * Load the raw module bytes from the package dist/ directory.
- * @param {string} filename
- * @returns {Uint8Array}
- */
 function loadPackageModuleBytes(filename) {
   const modulePath = path.join(__dirname, "dist", filename);
   return readFileSync(modulePath);
@@ -25,40 +26,25 @@ function loadPackageModuleBytes(filename) {
 /**
  * Load the Sensor Shaders plugin.
  *
- * @param {object} options
- * @param {Uint8Array} [options.wasmBytes]  Pre-decrypted module bytes (from ecies delivery).
+ * @param {object}    options
+ * @param {Uint8Array} [options.wasmBytes]  Decrypted module bytes from SDN ecies delivery.
  *                                           If omitted, loads from package dist/.
- * @param {Function}  [options.decryptFn]   Legacy AES-256-GCM decrypt function (protection-runtime).
- * @param {boolean}   [options.lowMemory]   Use reduced memory configuration.
- * @returns {Promise<object>} Plugin instance
+ * @returns {Promise<object>} Plugin instance exposing the sensor shader bundle
  */
 export async function loadSensorShaders(options = {}) {
-  // Resolve module bytes: ecies-delivered > decryptFn > raw from dist
   let wasmBytes = options.wasmBytes;
 
-  if (!wasmBytes && typeof options.decryptFn === "function") {
-    // Legacy path: use protection-runtime decryptFn
-    const { encryptedData } = await import("./dist/sensor-shaders-data.js").catch(() => ({}));
-    if (encryptedData) {
-      const result = await options.decryptFn(encryptedData);
-      wasmBytes = result?.data ?? result;
-    }
-  }
-
   if (!wasmBytes) {
-    // Development/direct path: load raw module from dist
     wasmBytes = loadPackageModuleBytes("sensor-shaders.mjs");
   }
 
-  // Delegate to OrbPro's internal loader (when installed in OrbPro monorepo)
-  // This import is resolved via the OrbPro workspace during development
+  // Delegate to OrbPro's internal loader when installed in the OrbPro workspace
   const loader = await import("./loader.js").catch(() => null);
   if (loader?.loadSensorShaders) {
     return loader.loadSensorShaders({ ...options, wasmBytes });
   }
 
-  // Standalone mode: return minimal plugin interface
   throw new Error(
-    "loadSensorShaders requires the OrbPro engine for full functionality. Install via the OrbPro workspace."
+    "loadSensorShaders requires the OrbPro engine. Install via the OrbPro workspace.",
   );
 }
